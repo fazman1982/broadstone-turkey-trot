@@ -7,13 +7,14 @@ DB=Path(os.environ.get('EVENT_DB',str(ROOT/'event.json')))
 PIN=os.environ.get('BROADSTONE_ADMIN_PIN') or secrets.token_urlsafe(12)
 LOCK=threading.RLock()
 AWARDS=['team','individual','bird','eagle','back','helper','comeback','streak','zero','spoon','drive','pin','mystery','secret']
-def fresh():return dict(name='Broadstone Christmas Turkey Trot',date='',max=32,registration=False,players=[],groups=[],scores={},measure={},tees=[],published=False,final=False,reveal=False,awards=AWARDS[:],version=secrets.token_hex(8),pairs=[],mystery=random.randrange(18),codes=[])
+def fresh():return dict(name='Broadstone Christmas Turkey Trot',date='',max=32,registration=False,players=[],groups=[],group_names=[],scores={},measure={},tees=[],published=False,final=False,reveal=False,awards=AWARDS[:],version=secrets.token_hex(8),pairs=[],mystery=random.randrange(18),codes=[])
 S=json.loads(DB.read_text()) if DB.exists() else fresh()
+S.setdefault('group_names', ['']*len(S['groups']))
 def persist():
  DB.parent.mkdir(parents=True,exist_ok=True); t=DB.with_suffix('.tmp');t.write_text(json.dumps(S));t.replace(DB)
 def public(admin=False):
  v={k:x for k,x in S.items() if k not in ['codes','pairs','mystery','players']};v['players']=S['players'] if admin else [p for p in S['players'] if p['approved']];v['registered']=len(S['players']);
- if not S['published'] and not admin:v.update(groups=[],scores={},tees=[],measure={})
+ if not S['published'] and not admin:v.update(groups=[],group_names=[],scores={},tees=[],measure={})
  if S['reveal'] or S['final'] or admin:v.update(pairs=S['pairs'],mystery=S['mystery'])
  if admin:v['codes']=S['codes']
  return v
@@ -28,7 +29,7 @@ def setupdraw(mode):
  if mode=='balanced':a.sort(key=lambda p:p['hcp'])
  for i,p in enumerate(a):
   r,j=divmod(i,n);groups[n-1-j if mode=='balanced' and r%2 else j].append(p)
- S.update(groups=groups,scores={p['id']:[None]*18 for p in a},measure={},tees=['']*n,codes=[secrets.token_urlsafe(18) for _ in groups],published=False,final=False,reveal=False,registration=False,version=secrets.token_hex(8),mystery=random.randrange(18));pairs()
+ S.update(groups=groups,group_names=['']*n,scores={p['id']:[None]*18 for p in a},measure={},tees=['']*n,codes=[secrets.token_urlsafe(18) for _ in groups],published=False,final=False,reveal=False,registration=False,version=secrets.token_hex(8),mystery=random.randrange(18));pairs()
 def pairs():
  groups=[x[:] for x in S['groups']];random.shuffle(groups)
  for x in groups:random.shuffle(x)
@@ -69,11 +70,16 @@ class H(BaseHTTPRequestHandler):
      else:
       n,h=player(v);require(not any(q is not p and q['name'].casefold()==n.casefold() for q in S['players']),'Name already registered');p.update(name=n,hcp=h,approved=bool(v.get('approved')))
     elif op=='draw':require(not S['groups'],'Clear existing draw first.');setupdraw(v.get('mode'))
-    elif op=='clear':S.update(groups=[],scores={},measure={},tees=[],codes=[],published=False,final=False,reveal=False,pairs=[],version=secrets.token_hex(8))
+    elif op=='clear':S.update(groups=[],group_names=[],scores={},measure={},tees=[],codes=[],published=False,final=False,reveal=False,pairs=[],version=secrets.token_hex(8))
     elif op=='swap':
      require(not S['published'] and S['groups'],'Draw must be unpublished');a,b=v.get('a'),v.get('b');loc={p['id']:(i,j) for i,g in enumerate(S['groups']) for j,p in enumerate(g)};require(a in loc and b in loc,'Invalid players');i,j=loc[a];k,l=loc[b];S['groups'][i][j],S['groups'][k][l]=S['groups'][k][l],S['groups'][i][j];pairs()
+    elif op=='group_names':
+     a=v.get('names');require(v.get('version')==S['version'],'Draw changed. Refresh.');require(S['groups'] and isinstance(a,list) and len(a)==len(S['groups']) and all(isinstance(x,str) and len(x.strip())<=60 for x in a),'Invalid group names');t=v.get('tees');
+     if not S['published'] and t is not None:
+      require(isinstance(t,list) and len(t)==len(S['groups']) and all(isinstance(x,str) and len(x)<=20 for x in t),'Invalid tee times');S['tees']=t
+     S['group_names']=[x.strip() for x in a]
     elif op=='publish':
-     t=v.get('tees');require(S['groups'] and not S['published'] and isinstance(t,list) and len(t)==len(S['groups']) and all(isinstance(x,str) and len(x)<=20 for x in t),'Invalid tee times or already published');S.update(tees=t,published=True,registration=False)
+     t=v.get('tees');require(S['groups'] and not S['published'] and isinstance(t,list) and len(t)==len(S['groups']) and all(isinstance(x,str) and len(x)<=20 for x in t),'Invalid tee times or already published');a=v.get('names',S['group_names']);require(isinstance(a,list) and len(a)==len(S['groups']) and all(isinstance(x,str) and len(x.strip())<=60 for x in a),'Invalid group names');S.update(tees=t,group_names=[x.strip() for x in a],published=True,registration=False)
     elif op=='reveal':require(S['published'],'Publish draw first');S['reveal']=True
     elif op=='final':
      require(S['published'] and all(all(x is not None for x in a) for a in S['scores'].values()),'All 18 holes must be entered before finalising');S.update(final=True,reveal=True)
