@@ -7,9 +7,10 @@ DB=Path(os.environ.get('EVENT_DB',str(ROOT/'event.json')))
 PIN=os.environ.get('BROADSTONE_ADMIN_PIN') or secrets.token_urlsafe(12)
 LOCK=threading.RLock()
 AWARDS=['team','individual','bird','eagle','back','helper','comeback','streak','zero','spoon','drive','pin','mystery','secret']
-def fresh():return dict(name='Broadstone Christmas Turkey Trot',date='',max=32,registration=False,players=[],groups=[],group_names=[],scores={},measure={},tees=[],published=False,final=False,reveal=False,awards=AWARDS[:],version=secrets.token_hex(8),pairs=[],mystery=random.randrange(18),codes=[])
+def fresh():return dict(name='Broadstone Christmas Turkey Trot',date='',max=32,registration=False,gps_enabled=False,players=[],groups=[],group_names=[],scores={},measure={},tees=[],published=False,final=False,reveal=False,awards=AWARDS[:],version=secrets.token_hex(8),pairs=[],mystery=random.randrange(18),codes=[])
 S=json.loads(DB.read_text()) if DB.exists() else fresh()
 S.setdefault('group_names', ['']*len(S['groups']))
+S.setdefault('gps_enabled', False)
 def persist():
  DB.parent.mkdir(parents=True,exist_ok=True); t=DB.with_suffix('.tmp');t.write_text(json.dumps(S));t.replace(DB)
 def public(admin=False):
@@ -56,12 +57,16 @@ class H(BaseHTTPRequestHandler):
       h=v.get('hole');a=v.get('values');require(type(h) is int and 0<=h<18 and isinstance(a,list) and len(a)==4 and all(x=='X' or type(x) is int and 1<=x<=30 for x in a),'Enter all four scores.');
       for p,x in zip(S['groups'][g],a):S['scores'][p['id']][h]=x
      else:
-      kind=v.get('kind');require(kind in ['drive','pin'],'Invalid contest');pid=v.get('player');require(pid in [p['id'] for p in S['groups'][g]],'Invalid player');x=v.get('value');require(x is None or type(x) in (float,int) and 0<=x<=(500 if kind=='drive' else 183) and (kind!='drive' or x>0),'Invalid distance');S['measure'].setdefault(pid,{})[kind]=x
+      kind=v.get('kind');require(kind in ['drive','pin'],'Invalid contest');
+      if v.get('gps') is True:require(S['gps_enabled'] and kind=='drive' and 'drive' in S['awards'],'GPS drive measurement is disabled.');
+      pid=v.get('player');require(pid in [p['id'] for p in S['groups'][g]],'Invalid player');x=v.get('value');require(x is None or type(x) in (float,int) and 0<=x<=(500 if kind=='drive' else 183) and (kind!='drive' or x>0),'Invalid distance');S['measure'].setdefault(pid,{})[kind]=x
      persist();self.send(public(authorized(v)));return
     if not authorized(v):self.send({'error':'Incorrect admin PIN'},403);return
     if op=='admin':self.send(public(True));return
     if op=='settings':
      n=v.get('name');d=v.get('date');m=v.get('max');a=v.get('awards');require(isinstance(n,str) and 0<len(n)<=100 and isinstance(d,str) and len(d)<=10 and type(m) is int and max(4,len(S['players']))<=m<=160 and isinstance(a,list) and all(x in AWARDS for x in a),'Invalid settings');S.update(name=n,date=d,max=m,awards=list(dict.fromkeys(a)),registration=bool(v.get('registration')) and not S['groups'])
+    elif op=='gps_settings':
+     require(type(v.get('enabled')) is bool,'Invalid GPS setting');S['gps_enabled']=v['enabled']
     elif op=='add':
      require(not S['groups'],'Clear the draw before editing registrations.');require(len(S['players'])<S['max'],'Competition full');n,h=player(v);require(not any(p['name'].casefold()==n.casefold() for p in S['players']),'Name already registered');S['players'].append(dict(id=secrets.token_hex(6),name=n,hcp=h,approved=True))
     elif op=='edit':
