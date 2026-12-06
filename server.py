@@ -1,4 +1,4 @@
-import os,json,secrets,random,hmac,threading
+import os,json,secrets,random,hmac,threading,time
 from pathlib import Path
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from datetime import date
@@ -7,10 +7,18 @@ DB=Path(os.environ.get('EVENT_DB',str(ROOT/'event.json')))
 PIN=os.environ.get('BROADSTONE_ADMIN_PIN') or secrets.token_urlsafe(12)
 LOCK=threading.RLock()
 AWARDS=['team','individual','bird','eagle','back','helper','comeback','streak','zero','spoon','drive','pin','mystery','secret']
-def fresh():return dict(name='Broadstone Christmas Turkey Trot',date='',max=32,registration=False,gps_enabled=False,players=[],groups=[],group_names=[],scores={},measure={},tees=[],published=False,final=False,reveal=False,awards=AWARDS[:],version=secrets.token_hex(8),pairs=[],mystery=random.randrange(18),codes=[])
+def fresh():return dict(name='Broadstone Christmas Turkey Trot',date='',max=32,registration=False,gps_enabled=False,map_sharing=False,players=[],groups=[],group_names=[],scores={},measure={},tees=[],published=False,final=False,reveal=False,awards=AWARDS[:],version=secrets.token_hex(8),pairs=[],mystery=random.randrange(18),codes=[])
 S=json.loads(DB.read_text()) if DB.exists() else fresh()
 S.setdefault('group_names', ['']*len(S['groups']))
 S.setdefault('gps_enabled', False)
+S.setdefault('map_sharing', False)
+# Live group positions are ephemeral and are never written to event.json.
+LIVE_GROUPS={}
+def live_groups():
+ now=time.monotonic()
+ for g,p in list(LIVE_GROUPS.items()):
+  if p['version']!=S['version'] or now-p['stamp']>75 or not S['published'] or S['final'] or not S['gps_enabled'] or not S['map_sharing']:LIVE_GROUPS.pop(g,None)
+ return [{'group':g,'lat':p['lat'],'lon':p['lon'],'age':int(now-p['stamp'])} for g,p in LIVE_GROUPS.items()]
 def persist():
  DB.parent.mkdir(parents=True,exist_ok=True); t=DB.with_suffix('.tmp');t.write_text(json.dumps(S));t.replace(DB)
 def public(admin=False):
@@ -142,6 +150,15 @@ class H(BaseHTTPRequestHandler):
    with LOCK:
     if op=='register':
      require(S['registration'] and not S['groups'],'Registration is closed.');require(len(S['players'])<S['max'],'Competition is full.');n,h=player(v);require(not any(p['name'].casefold()==n.casefold() for p in S['players']),'Name already registered. Contact the organiser.');S['players'].append(dict(id=secrets.token_hex(6),name=n,hcp=h,approved=False));persist();self.send(public());return
+    if op in ('map_read','map_share','map_stop'):
+     g=v.get('group');require(type(g) is int and 0<=g<len(S['groups']),'Select your fourball.');require(groupauth(v,g),'Enter your group scoring PIN to view live positions.');require(v.get('version')==S['version'],'Draw changed. Refresh.');live_groups()
+     if op=='map_stop':
+      if LIVE_GROUPS.get(g,{}).get('session')==v.get('session'):LIVE_GROUPS.pop(g,None)
+      self.send({'positions':[]});return
+     require(S['published'] and not S['final'] and S['gps_enabled'] and S['map_sharing'],'Live map sharing is disabled.');
+     if op=='map_share':
+      lat,lon,acc,session=v.get('lat'),v.get('lon'),v.get('accuracy'),v.get('session');require(all(type(x) in (int,float) and math.isfinite(x) for x in (lat,lon,acc)) and 0<=acc<=30 and 50.763<=lat<=50.783 and -2.010<=lon<=-1.980,'Location outside course area or poor GPS accuracy.');require(isinstance(session,str) and 16<=len(session)<=80,'Invalid sharing session.');LIVE_GROUPS[g]={'lat':round(lat,4),'lon':round(lon,4),'stamp':time.monotonic(),'version':S['version'],'session':session}
+     self.send({'positions':live_groups()});return
     if op in ['score','measure']:
      g=v.get('group');require(type(g) is int and 0<=g<len(S['groups']),'Invalid group');require(groupauth(v,g),'Incorrect scoring PIN');require(S['published'] and (not S['final'] or authorized(v)),'Scoring is not open.');require(v.get('version')==S['version'],'Draw changed. Refresh.');
      if op=='score':
@@ -158,6 +175,10 @@ class H(BaseHTTPRequestHandler):
      n=v.get('name');d=v.get('date');m=v.get('max');a=v.get('awards');require(isinstance(n,str) and 0<len(n)<=100 and isinstance(d,str) and len(d)<=10 and type(m) is int and max(4,len(S['players']))<=m<=160 and isinstance(a,list) and all(x in AWARDS for x in a),'Invalid settings');S.update(name=n,date=d,max=m,awards=list(dict.fromkeys(a)),registration=bool(v.get('registration')) and not S['groups'])
     elif op=='gps_settings':
      require(type(v.get('enabled')) is bool,'Invalid GPS setting');S['gps_enabled']=v['enabled']
+     if not S['gps_enabled']:LIVE_GROUPS.clear()
+    elif op=='map_settings':
+     require(type(v.get('enabled')) is bool,'Invalid map setting');S['map_sharing']=v['enabled']
+     if not S['map_sharing']:LIVE_GROUPS.clear()
     elif op=='add':
      require(not S['groups'],'Clear the draw before editing registrations.');require(len(S['players'])<S['max'],'Competition full');n,h=player(v);require(not any(p['name'].casefold()==n.casefold() for p in S['players']),'Name already registered');S['players'].append(dict(id=secrets.token_hex(6),name=n,hcp=h,approved=True))
     elif op=='edit':
@@ -182,7 +203,7 @@ class H(BaseHTTPRequestHandler):
     elif op=='reopen':S['final']=False
     elif op=='reset':S.clear();S.update(fresh())
     else:raise ValueError('Unknown action')
-    persist();self.send(public(True))
+    live_groups();persist();self.send(public(True))
   except (ValueError,TypeError,KeyError,AttributeError) as e:self.send({'error':str(e) or 'Invalid request'},400)
 if __name__=='__main__':
  port=int(os.environ.get('PORT','8000'));print(f'Admin PIN: {PIN}\nOpen http://localhost:{port}',flush=True);ThreadingHTTPServer(('0.0.0.0',port),H).serve_forever()
