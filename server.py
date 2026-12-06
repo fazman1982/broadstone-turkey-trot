@@ -35,6 +35,92 @@ def pairs():
  groups=[x[:] for x in S['groups']];random.shuffle(groups)
  for x in groups:random.shuffle(x)
  a=[p['id'] for g in groups for p in g];n=len(a)//2;S['pairs']=[[a[i],a[i+n]] for i in range(n)] if len(groups)>1 else []
+
+# Self-contained tournament artwork; no image service or extra dependency required.
+from functools import lru_cache
+import math, struct, zlib
+
+@lru_cache(maxsize=4)
+def tournament_icon(size):
+ # Two-times supersampling gives smooth edges on iOS and Android.
+ n=size*2
+ scale=n/512
+ canvas=bytearray(bytes((24,62,50))*(n*n))
+ def rgb(c):return bytes.fromhex(c)
+ def span(y,a,b,c):
+  l=max(0,math.ceil(a-.5));r=min(n,math.ceil(b-.5))
+  if r>l and 0<=y<n:canvas[(y*n+l)*3:(y*n+r)*3]=c*(r-l)
+ def poly(points,c):
+  p=[(x*scale,y*scale) for x,y in points];c=rgb(c)
+  for y in range(max(0,int(min(v[1] for v in p))),min(n,math.ceil(max(v[1] for v in p)))):
+   yy=y+.5;xs=[]
+   for (x1,y1),(x2,y2) in zip(p,p[1:]+p[:1]):
+    if (y1<=yy<y2) or (y2<=yy<y1):xs.append(x1+(yy-y1)*(x2-x1)/(y2-y1))
+   xs.sort()
+   for a,b in zip(xs[::2],xs[1::2]):span(y,a,b,c)
+ def ellipse(x,y,rx,ry,c,angle=0):
+  a=math.radians(angle);ca=math.cos(a);sa=math.sin(a)
+  poly([(x+rx*math.cos(t)*ca-ry*math.sin(t)*sa,y+rx*math.cos(t)*sa+ry*math.sin(t)*ca) for t in [i*2*math.pi/96 for i in range(96)]],c)
+ def line(x1,y1,x2,y2,w,c):
+  d=math.hypot(x2-x1,y2-y1);a=-(y2-y1)*w/(2*d);b=(x2-x1)*w/(2*d)
+  poly([(x1+a,y1+b),(x2+a,y2+b),(x2-a,y2-b),(x1-a,y1-b)],c)
+  ellipse(x1,y1,w/2,w/2,c);ellipse(x2,y2,w/2,w/2,c)
+ # The border and artwork fit comfortably inside the adaptive-icon safe area.
+ ellipse(256,256,198,198,'d4ad5d')
+ ellipse(256,256,190,190,'183e32')
+ ellipse(256,256,177,177,'315b43')
+ ellipse(256,256,174,174,'183e32')
+ # Crossed golf clubs, inspired by the club emblem.
+ line(153,307,331,385,13,'edcf86')
+ line(359,307,181,385,13,'edcf86')
+ poly([(139,292),(159,302),(151,327),(123,322),(119,309)],'f3e5b9')
+ poly([(373,292),(353,302),(361,327),(389,322),(393,309)],'f3e5b9')
+ line(314,377,339,388,16,'9b7140')
+ line(198,377,173,388,16,'9b7140')
+ # Gold, copper and cranberry fan feathers with gold edging.
+ for angle in [-72,72,-48,48,-24,24,0]:
+  a=math.radians(angle)
+  x=256+100*math.sin(a);y=255-100*math.cos(a)
+  col={0:'e6bb63',24:'b94e40',48:'c58548',72:'9c4538'}[abs(angle)]
+  ellipse(x,y,30,71,'e5bd71',angle)
+  ellipse(x,y,25,64,col,angle)
+  line(256+60*math.sin(a),255-60*math.cos(a),256+139*math.sin(a),255-139*math.cos(a),3,'edcf86')
+ # A compact, recognisable turkey silhouette.
+ ellipse(256,278,75,63,'603a2b')
+ ellipse(256,275,69,57,'a66a3e')
+ ellipse(227,283,31,37,'75452c',-26)
+ ellipse(285,283,31,37,'75452c',26)
+ ellipse(256,281,33,47,'c58b52')
+ ellipse(256,228,24,43,'c58b52')
+ ellipse(256,199,30,31,'603a2b')
+ ellipse(256,197,27,27,'e4b16d')
+ ellipse(246,194,4.6,5,'252821')
+ ellipse(266,194,4.6,5,'252821')
+ ellipse(247,192,1.6,1.6,'fff4d5')
+ ellipse(267,192,1.6,1.6,'fff4d5')
+ ellipse(264,219,9,17,'b84a40',-17)
+ poly([(241,204),(271,204),(256,219)],'f3ca69')
+ # Two simple gold feet.
+ for x in (239,273):
+  line(x,324,x,344,6,'e6b95c')
+  line(x-9,347,x,344,5,'e6b95c')
+  line(x,344,x+9,347,5,'e6b95c')
+ # Festive star highlights.
+ for x,y in [(121,177),(391,177),(256,392)]:
+  poly([(x,y-11),(x+3,y-3),(x+11,y),(x+3,y+3),(x,y+11),(x-3,y+3),(x-11,y),(x-3,y-3)],'edcf86')
+ raw=bytearray()
+ for y in range(size):
+  raw.append(0)
+  a=(y*2*n)*3;b=a+n*3
+  for x in range(size):
+   i=x*6
+   for j in range(3):raw.append((canvas[a+i+j]+canvas[a+i+j+3]+canvas[b+i+j]+canvas[b+i+j+3]+2)//4)
+ def chunk(t,d):return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+ return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',size,size,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raw,9))+chunk(b'IEND',b'')
+
+APP_MANIFEST=dict(id='/',name='Broadstone Turkey Trot',short_name='Turkey Trot',start_url='/',scope='/',display='standalone',background_color='#183e32',theme_color='#183e32',icons=[dict(src='/trot-icon-192.png',sizes='192x192',type='image/png',purpose='any'),dict(src='/trot-icon-512.png',sizes='512x512',type='image/png',purpose='any maskable')])
+HOME_SCREEN_HEAD=b'<link rel="manifest" href="/trot-manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/trot-icon-180.png"><link rel="icon" type="image/png" sizes="192x192" href="/trot-icon-192.png"><meta name="theme-color" content="#183e32"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Turkey Trot">'
+
 class H(BaseHTTPRequestHandler):
  def log_message(self,*a):pass
  def send(self,o,status=200):
@@ -42,8 +128,13 @@ class H(BaseHTTPRequestHandler):
  def do_GET(self):
   with LOCK:
    if self.path.split('?')[0]=='/api/state':self.send(public());return
-   if self.path.split('?')[0] not in ['/','/index.html']:self.send({'error':'Not found'},404);return
-   b=(ROOT/'index.html').read_bytes();self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Referrer-Policy','no-referrer');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
+   path=self.path.split('?')[0]
+   if path=='/trot-manifest.webmanifest':
+    b=json.dumps(APP_MANIFEST).encode();self.send_response(200);self.send_header('Content-Type','application/manifest+json');self.send_header('Cache-Control','no-cache');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b);return
+   if path in ('/trot-icon-180.png','/trot-icon-192.png','/trot-icon-512.png'):
+    b=tournament_icon(int(path.split('-')[-1].split('.')[0]));self.send_response(200);self.send_header('Content-Type','image/png');self.send_header('Cache-Control','public, max-age=86400');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b);return
+   if path not in ['/','/index.html']:self.send({'error':'Not found'},404);return
+   b=(ROOT/'index.html').read_bytes().replace(b'</head>',HOME_SCREEN_HEAD+b'</head>',1);self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Referrer-Policy','no-referrer');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_POST(self):
   try:
    n=int(self.headers.get('Content-Length','0'));require(0<n<=300000,'Invalid request');v=json.loads(self.rfile.read(n));require(isinstance(v,dict),'Invalid request')
